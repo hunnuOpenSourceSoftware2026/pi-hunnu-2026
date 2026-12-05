@@ -1,0 +1,7 @@
+{
+  "packages": [
+    "npm:pi-subagents@0.90.0",
+    "npm:pi-mcp-adapter@7.0.1"
+  ],
+  "extensions": ["-builtin:mcp"]
+}
