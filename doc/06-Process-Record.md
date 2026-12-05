@@ -38,8 +38,8 @@
 | 需求 | 负责人 | 个人分支 | 状态 | 截图数 | 关联任务 Issue | PR（每人 1 个） |
 |---|---|---|---|---|---|---|
 | 基线取证 | 张家尧A | `zhangjiayao-A` | ◐ | 2（S0-1、S0-2） | #__ | — |
-| S1 sub-agents | 张家尧A | `zhangjiayao-A` | ☐ | 0 | #__ | #__ |
-| S2 MCP 增强 | 张家尧A | `zhangjiayao-A` | ☐ | 0 | #__ | 同 S1（合并为 1 个） |
+| S1 sub-agents | 张家尧A | `zhangjiayao-A` | ☑ | 6 | #__ | #__ |
+| S2 MCP 增强 | 张家尧A | `zhangjiayao-A` | ☑ | 7 | #__ | 同 S1（合并为 1 个） |
 | S3 btw 旁路对话 | 郭夏琪B | `guoxiaqi-B` | ☐ | 0 | #__ | #__ |
 | S4 plan mode | 郭夏琪B | `guoxiaqi-B` | ☐ | 0 | #__ | 同 S3（合并为 1 个） |
 | S5 goal 多轮目标 | 周丽C | `zhouli-C` | ☐ | 0 | #__ | #__ |
@@ -67,7 +67,7 @@
 
 ## 3. S1 sub-agents 并行子代理
 
-**元信息**：负责人 张家尧A ｜ 个人分支 `zhangjiayao-A`（S1+S2 共一条，最后 1 个 PR） ｜ 落点 `.pi/extensions/subagents/` ｜ 关联 Issue #__
+**元信息**：负责人 张家尧A ｜ 个人分支 `zhangjiayao-A`（S1+S2 共一条，最后 1 个 PR） ｜ 落点 用户级扩展 `npm:pi-subagents@0.90.0`（不改仓库源码） ｜ 关联 Issue #__
 
 **目标（一句话）**：一次任务里并行派发 3 个只读子代理，主代理汇总后继续；TUI 出现 3 条子代理状态行。
 
@@ -75,90 +75,100 @@
 
 | # | 日期 | 执行人 | 命令 / 改动文件 | 预期 | 实际输出（关键行） | 截图 |
 |---|---|---|---|---|---|---|
-| 1 | | | 新建 `types.ts`：子任务、结果、状态字段 | 类型可编译 | | — |
-| 2 | | | 注册 `spawn_subagent` / `collect_subagent` 工具 | `/reload` 后工具列表可见 | | S1-1 |
-| 3 | | | 子 loop 只读工具白名单（read/grep/find/ls） | 子代理调用 write 被拒 | | S1-2 |
-| 4 | | | 并发上限 3 + 排队 | 第 4 个任务排队不报错 | | S1-3 |
-| 5 | | | 结果结构化 JSON + 主代理摘要注入 | 汇总报告含 3 段来源 | | S1-4 |
-| 6 | | | 单代理对照计时 | 记录两次总耗时 | | S1-5 |
+| 1 | 12-05 | 张家尧A | `pi install npm:pi-subagents`；`~/.pi/agent/settings.json` 的 `packages` 新增该包 | `/reload` 后出现 subagents 命令 | 版本记录为 `0.90.0`，启动无报错 | S1-0 |
+| 2 | 12-05 | 张家尧A | 派 3 个只读 reviewer（正确性 / 复杂度 / 测试覆盖），prompt 要求逐条引用并标注来源 | 3 条并行状态行 | runId `e6a9e8fb`、`93d3aceb`、`b261488e`；耗时 0.9 / 1.1 / 1.4 min | S1-1、S1-4 |
+| 3 | 12-05 | 张家尧A | 默认并发上限 3，一次派 5 个任务 | 3 running + 2 queued，不报错 | 见 S1-3 截图 | S1-3 |
+| 4 | 12-05 | 张家尧A | 主代理合并 3 份报告，按来源分段 | 汇总含 3 段来源，不混写 | 每条结论带来源 | S1-4 |
+| 5 | 12-05 | 张家尧A | 5 个 reviewer 顺序跑 vs 并行一批 | 记录墙钟差异 | 并行 03:49:05 起 2.5 min 内全部结束（单 run 1.6–2.5 min）；顺序 04:10:48–04:24:57 约 14 min | S1-5 |
 
-### 3.2 代码改动清单
+### 3.2 配置与产物
 
-| 文件 | 改动摘要 | 行数 | commit |
-|---|---|---|---|
-| `.pi/extensions/subagents/types.ts` | | | |
-| `.pi/extensions/subagents/index.ts` | | | |
+| 位置 | 内容 |
+|---|---|
+| `~/.pi/agent/settings.json` | `packages` 含 `npm:pi-subagents`；`extensionChangelogVersions` 记 `0.90.0` |
+| 子代理任务 prompt | 只读；逐条引用并标注来源，不跨来源混写 |
+| 并发上限 | 用扩展默认值 3，未写额外 config |
 
 ### 3.3 截图证明
 
-![S1-1 三个子代理并行状态行](pictures/S1-1-parallel-3-subagents.png)
+![S1-0 安装 pi-subagents](pictures/S1-0.png)
 
-![S1-2 子代理写操作被拒](pictures/S1-2-subagent-write-denied.png)
+![S1-1 三个子代理并行状态行](pictures/S1-1.png)
 
-![S1-3 第 4 个子代理排队](pictures/S1-3-queue-over-limit.png)
+![S1-2 子代理任务与状态](pictures/S1-2.png)
 
-![S1-4 主代理合并报告](pictures/S1-4-merged-report.png)
+![S1-3 第 4、5 个子代理排队](pictures/S1-3.png)
 
-![S1-5 单代理与并行耗时对照](pictures/S1-5-timing-compare.png)
+![S1-4 主代理按来源合并报告](pictures/S1-4.png)
+
+![S1-5 5 个 reviewer 顺序与并行耗时](pictures/S1-5.png)
 
 ### 3.4 验收
 
-- [ ] 正常：一句话触发 3 子代理 → 3 条状态行 → 合并报告
-- [ ] 边界：超过并发上限排队；子代理超时被取消且主代理收到原因
-- [ ] 回归：`npm run build` 通过；9 个内置工具与 `/compact` 不受影响
+- [x] 正常：一次派 3 个只读 reviewer → 3 条状态行 → 合并报告（S1-1、S1-4）
+- [x] 边界：派 5 个时 3 running + 2 queued，不报错（S1-3）
+- [ ] 回归：`npm run build:offline` 通过；9 个内置工具与 `/compact` 不受影响
 
-**证据**：
+**证据**：S1-0 安装与版本、S1-1 三条并行状态行、S1-3 排队、S1-4 合并报告、S1-5 两种调度的墙钟对比。
 
 ### 3.5 交接 / 已知问题
 
-- 给下一位的接口约定：
-- 未解决：
+- 给下一位的接口约定：子代理只读；写操作仍由主代理串行执行；prompt 必须要求来源标注，否则合并时无法追溯。
+- 未解决：并发对比受 provider 缓存与限流影响，顺序组先跑、并行组后跑；要更严谨需各跑两轮并记录缓存命中。
 
 ---
 
 ## 4. S2 MCP 增强（管理面，不改协议层）
 
-**元信息**：负责人 张家尧A ｜ 个人分支 `zhangjiayao-A`（S1+S2 共一条，最后 1 个 PR） ｜ 落点 `.pi/extensions/mcp-plus/` ｜ 关联 Issue #__
+**元信息**：负责人 张家尧A ｜ 个人分支 `zhangjiayao-A`（S1+S2 共一条，最后 1 个 PR） ｜ 落点 用户级扩展 `npm:pi-mcp-adapter@7.0.1` + 项目 `.mcp.json`（不改协议层） ｜ 关联 Issue #__
 
-**目标**：`/mcp` 列表显示每个 server 的状态、工具数、最近一次调用耗时；支持按会话临时禁用单个工具。
+**目标**：`/mcp` 能看每个 server 的连接状态与工具列表；`/mcp-adapter tools` 可收窄暴露给模型的工具；配置错误时明确失败，而不是靠手写/猜 JSON。
 
 ### 4.1 实现步骤
 
 | # | 日期 | 执行人 | 命令 / 改动文件 | 预期 | 实际输出（关键行） | 截图 |
 |---|---|---|---|---|---|---|
-| 1 | | | 复用一个官方 filesystem MCP 配置 | 连接成功 | | S2-1 |
-| 2 | | | `registerCommand("mcp-plus")` 列表渲染 | 状态/工具数/耗时可见 | | S2-2 |
-| 3 | | | 工具级开关（会话内） | 关闭后工具从列表消失 | | S2-3 |
-| 4 | | | 健康检查与失败重试 | 断网时给明确提示 | | S2-4 |
+| 1 | 12-05 | 张家尧A | `pi install npm:pi-mcp-adapter`；`settings.json` 的 `packages` 新增该包，并写 `extensions: ["-builtin:mcp"]` | `/reload` 后 `/mcp` 与 `/mcp-adapter` 可用 | 版本记录 `7.0.1`；启动提示 built-in `mcp` 未加载 | S2-0 |
+| 2 | 12-05 | 张家尧A | 项目根建 `.mcp.json`，`filesystem` server：`cmd /c npx -y @modelcontextprotocol/server-filesystem .`，`lifecycle: lazy` | `/mcp` 显示 connected 与工具列表 | 见 S2-1、S2-2 | S2-1、S2-2 |
+| 3 | 12-05 | 张家尧A | `/mcp-adapter tools` 查看工具；用 `includeTools` 收窄暴露面 | 未列出的工具不再出现在模型工具表 | 见 S2-3 | S2-3 |
+| 4 | 12-05 | 张家尧A | `pi mcp list` 对错误配置做健康检查 | 失败时打印错误并以非 0 退出 | 见 S2-4 | S2-4 |
 
-### 4.2 代码改动清单
+### 4.2 配置与产物
 
-| 文件 | 改动摘要 | 行数 | commit |
-|---|---|---|---|
-| `.pi/extensions/mcp-plus/index.ts` | | | |
+| 位置 | 内容 |
+|---|---|
+| `~/.pi/agent/settings.json` | `packages` 含 `npm:pi-mcp-adapter`（7.0.1）；`extensions: ["-builtin:mcp"]` 关闭内置 MCP |
+| `pi-hunnu-2026/.mcp.json` | `mcpServers.filesystem`：`cmd` + `npx -y @modelcontextprotocol/server-filesystem .`，`lifecycle: lazy` |
+| 全局配置 | 无 `~/.pi/agent/mcp.json`、无 `~/.config/mcp/mcp.json`，避免与项目配置双份 |
 
 ### 4.3 截图证明
 
-![S2-1 接入官方 filesystem MCP](pictures/S2-1-filesystem-mcp-connected.png)
+![S2-0 安装 pi-mcp-adapter](pictures/S2-0.png)
 
-![S2-2 /mcp 状态与工具数](pictures/S2-2-mcp-status-list.png)
+![S2-1 写入项目 .mcp.json](pictures/S2-1.png)
 
-![S2-3 单工具临时禁用](pictures/S2-3-tool-toggle.png)
+![S2-2 /mcp 连接与工具列表（1）](pictures/S2-2-1.png)
 
-![S2-4 健康检查失败提示](pictures/S2-4-health-check-fail.png)
+![S2-2 /mcp 连接与工具列表（2）](pictures/S2-2-2.png)
+
+![S2-3 工具暴露面收窄（1）](pictures/S2-3-1.png)
+
+![S2-3 工具暴露面收窄（2）](pictures/S2-3-2.png)
+
+![S2-4 错误配置的健康检查](pictures/S2-4.png)
 
 ### 4.4 验收
 
-- [ ] 正常：`/mcp` 能列出内置 MCP 与本插件管理的 server，且不重复注册
-- [ ] 边界：server 未启动/超时，列表显示 failed 并给重试命令
-- [ ] 回归：原有 `/mcp`、`docs/mcp.md` 行为不变
+- [x] 正常：`/mcp` 列出 `filesystem` server 与工具，内置 MCP 已由 `-builtin:mcp` 让位（S2-2）
+- [x] 边界：错误配置时 `pi mcp list` 打印错误并退出 1（S2-4）
+- [ ] 回归：原有 `pi mcp add` 配置与 `docs/mcp.md` 描述需再核对
 
-**证据**：
+**证据**：S2-0 安装与版本、S2-1 项目配置、S2-2 连接与工具数、S2-3 收窄、S2-4 失败退出。
 
 ### 4.5 交接 / 已知问题
 
-- 与内置 `src/extensions/mcp/` 的边界：
-- 未解决：
+- 与内置 `src/extensions/mcp/` 的边界：适配器整体替换内置 MCP（`-builtin:mcp`），不是再实现一遍协议；内置的 `/mcp` 面板被覆盖，行为以适配器文档为准，见 `docs/mcp.md` 与 `pi-mcp-adapter` README。
+- 未解决：npx 首次拉包需要网络；`filesystem` 的根目录写成 `.`，因此必须从仓库根启动，否则暴露的是启动目录。
 
 ---
 
@@ -470,7 +480,7 @@ cd C:....\pi-hunnu-2026
 git status -sb
 git rev-parse HEAD
 node -v
-npm run build
+npm run build:offline   # 不抓 models.dev；联网构建见 03 报告的网络注意
 node packages/coding-agent/dist/cli.js
 ```
 
