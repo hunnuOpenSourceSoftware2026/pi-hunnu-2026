@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Api, Context, Model, Models } from "@earendil-works/pi-ai";
-import { beautyAspects, evidenceExcerpts, sentimentOutputSchema, sentimentPrompt } from "./prompts.ts";
+import {
+	aspectLabels,
+	beautyAspects,
+	evidenceExcerpts,
+	otherAspectPattern,
+	sentimentOutputSchema,
+	sentimentPrompt,
+} from "./prompts.ts";
 
 // Compatible with the team contract until Issue #2 provides the shared module.
 export interface Review {
@@ -47,12 +54,24 @@ export function createPiSentimentModel(
 						json_schema: { name: "absa", strict: true, schema: sentimentOutputSchema(reviewId, excerpts) },
 					}
 				: undefined;
-		const reply = await registry.complete(model, request, {
-			maxTokens: Math.min(2048, model.maxTokens),
-			...(responseFormat && { samplingParams: { response_format: responseFormat } }),
-		});
+		const ceiling = Math.min(2048, model.maxTokens);
+		const firstBudget = Math.min(1024, ceiling);
+		const run = (maxTokens: number) =>
+			registry.complete(model, request, {
+				maxTokens,
+				maxRetries: 0,
+				...(responseFormat && { samplingParams: { response_format: responseFormat } }),
+			});
+		let budget = firstBudget;
+		let reply = await run(budget);
+		if (reply.stopReason === "length" && firstBudget < ceiling) {
+			budget = ceiling;
+			reply = await run(budget);
+		}
 		if (reply.stopReason !== "stop") {
-			throw new Error(reply.errorMessage || `Pi model stopped with reason: ${reply.stopReason}`);
+			throw new Error(
+				`Pi ${model.id}: ${reply.stopReason} (output=${reply.usage.output}, limit=${budget}): ${reply.errorMessage ?? "incomplete response"}`,
+			);
 		}
 		return reply.content
 			.filter((block) => block.type === "text")
@@ -66,30 +85,45 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 const allowedAspects: ReadonlySet<string> = new Set(beautyAspects);
+const translatedAspects = new Map<string, string>(Object.entries(aspectLabels));
+const namedOther = new RegExp(otherAspectPattern, "u");
 
-function validateOutput(review: Review, value: unknown): AspectSentiment[] {
+function validateOutput(review: Review, excerpts: string[], value: unknown): AspectSentiment[] {
 	if (!isObject(value) || value.reviewId !== review.id) {
 		throw new Error("reviewId must match the complete input ID");
 	}
 	if (!Array.isArray(value.aspects) || Object.keys(value).length !== 2) {
 		throw new Error("Expected exactly reviewId and an aspects array");
 	}
-	return value.aspects.map((row: unknown, i: number) => {
+	const records = new Map<string, AspectSentiment>();
+	for (const [i, row] of value.aspects.entries()) {
 		if (!isObject(row) || Object.keys(row).length !== 3) {
-			throw new Error(`aspects[${i}] must contain exactly aspect, sentiment and evidence`);
+			throw new Error(`aspects[${i}] must contain one aspect, one sentiment and one evidence reference`);
 		}
-		const { aspect, sentiment, evidence } = row;
-		if (typeof aspect !== "string" || !allowedAspects.has(aspect)) {
+		const { sentiment, evidenceId } = row;
+		const aspect = typeof row.aspect === "string" ? (translatedAspects.get(row.aspect) ?? row.aspect) : undefined;
+		if (
+			typeof aspect !== "string" ||
+			!(allowedAspects.has(aspect) || (namedOther.test(aspect) && aspect.trim() === aspect))
+		) {
 			throw new Error(`aspects[${i}].aspect is outside the allowed beauty attributes`);
 		}
 		if (sentiment !== "positive" && sentiment !== "neutral" && sentiment !== "negative") {
 			throw new Error(`aspects[${i}].sentiment is invalid`);
 		}
+		// Custom callers can still supply a literal quote. Only numbered, in-range references resolve here.
+		const evidence =
+			"evidenceId" in row
+				? typeof evidenceId === "number" && Number.isInteger(evidenceId)
+					? excerpts[evidenceId - 1]
+					: undefined
+				: row.evidence;
 		if (typeof evidence !== "string" || !evidence.trim() || !review.content.includes(evidence)) {
 			throw new Error(`aspects[${i}].evidence must be a nonblank exact substring of content`);
 		}
-		return { reviewId: review.id, aspect, sentiment, evidence };
-	});
+		records.set(JSON.stringify([aspect, sentiment, evidence]), { reviewId: review.id, aspect, sentiment, evidence });
+	}
+	return [...records.values()];
 }
 
 async function analyzeReview(review: Review, complete: SentimentModel): Promise<ReviewAnalysis> {
@@ -104,7 +138,11 @@ async function analyzeReview(review: Review, complete: SentimentModel): Promise<
 				messages: [
 					{
 						role: "user",
-						content: `请提取下列评论中所有产品属性各自的情感和原文证据。\n${JSON.stringify({ reviewId, content: review.content, excerpts })}`,
+						content: JSON.stringify({
+							reviewId,
+							content: review.content,
+							excerpts: excerpts.map((text, i) => [i + 1, text]),
+						}),
 						timestamp: Date.now(),
 					},
 				],
@@ -128,7 +166,7 @@ async function analyzeReview(review: Review, complete: SentimentModel): Promise<
 		return { reviewId, status: "failed", code: "invalid-json", reason: "Model response is not valid JSON" };
 	}
 	try {
-		return { reviewId, status: "ok", aspects: validateOutput(review, parsed) };
+		return { reviewId, status: "ok", aspects: validateOutput(review, excerpts, parsed) };
 	} catch (error) {
 		return {
 			reviewId,

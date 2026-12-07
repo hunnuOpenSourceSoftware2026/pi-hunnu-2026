@@ -3,17 +3,19 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import type { Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { evidenceExcerpts, sentimentOutputSchema } from "../src/prompts.ts";
 import { analyzeSentiment, createPiSentimentModel, saveSentimentResults } from "../src/sentiment.ts";
 import fixtures from "./fixtures/sentiment-manual.json" with { type: "json" };
+import regression from "./fixtures/sentiment-regression.json" with { type: "json" };
 
 const { review, expected } = fixtures[0];
 const valid = JSON.stringify({ reviewId: review.id, aspects: expected });
 
 describe("ABSA contract with injected model replies (offline)", () => {
-	for (const { review, expected } of fixtures) {
+	for (const { review, expected: annotated } of [...fixtures, ...regression]) {
 		it(review.id, async () => {
+			const expected = annotated.map((row) => ({ ...row, aspect: row.aspect === "其他" ? "其他：气味" : row.aspect }));
 			const results = await analyzeSentiment([review], async (request) => {
 				assert.equal(request.messages.length, 1);
 				const message = request.messages[0];
@@ -24,7 +26,7 @@ describe("ABSA contract with injected model replies (offline)", () => {
 						JSON.stringify({
 							reviewId: review.id,
 							content: review.content,
-							excerpts: evidenceExcerpts(review.content),
+							excerpts: evidenceExcerpts(review.content).map((text, i) => [i + 1, text]),
 						}),
 					),
 				);
@@ -54,6 +56,12 @@ describe("ABSA contract with injected model replies (offline)", () => {
 	for (const [name, row] of Object.entries({
 		"non-object": null,
 		"unknown aspect": { ...expected[0], aspect: "快递" },
+		"unnamed other aspect": { ...expected[0], aspect: "其他：" },
+		"unresolved reference": { aspect: "质地", sentiment: "neutral", evidenceId: 2 },
+		"zero reference": { aspect: "质地", sentiment: "neutral", evidenceId: 0 },
+		"fractional reference": { aspect: "质地", sentiment: "neutral", evidenceId: 1.5 },
+		"string reference": { aspect: "质地", sentiment: "neutral", evidenceId: "1" },
+		"both reference and literal": { ...expected[0], evidenceId: 1 },
 		"invalid polarity": { ...expected[0], sentiment: "mixed" },
 		"paraphrased evidence": { ...expected[0], evidence: "a gorgeous berry color" },
 		"whitespace evidence": { ...expected[0], evidence: " " },
@@ -99,9 +107,69 @@ describe("ABSA contract with injected model replies (offline)", () => {
 		assert.deepEqual(excerpts, ["It cost $1,299.50.", "颜色很好看，", "但是容易掉色。"]);
 		assert.ok(excerpts.every((quote) => text.includes(quote)));
 		assert.deepEqual(
-			sentimentOutputSchema("full-id", excerpts).properties.aspects.items.properties.evidence.enum,
-			excerpts,
+			sentimentOutputSchema("full-id", excerpts).properties.aspects.items.properties.evidenceId.enum,
+			[1, 2, 3],
 		);
+	});
+	// Issue #4: long reviews previously returned an incomplete JSON document on length.
+	it("retries only a truncated completion, with one larger bounded budget", async () => {
+		const model: Model<"openai-completions"> = {
+			id: "unit",
+			name: "unit",
+			provider: "unit",
+			api: "openai-completions",
+			baseUrl: "http://localhost",
+			reasoning: false,
+			input: ["text"],
+			contextWindow: 8192,
+			maxTokens: 3072,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		};
+		for (const finalStop of ["stop", "length"] as const) {
+			const limits: (number | undefined)[] = [];
+			const row = { aspect: "shade", sentiment: "positive", evidenceId: 1 };
+			const complete = createPiSentimentModel(
+				{
+					async complete(selected, _, options) {
+						assert.equal(selected, model);
+						assert.equal(options?.maxRetries, 0);
+						limits.push(options?.maxTokens);
+						const reply: AssistantMessage = {
+							role: "assistant",
+							api: model.api,
+							provider: model.provider,
+							model: model.id,
+							content: [{ type: "text", text: JSON.stringify({ reviewId: review.id, aspects: [row, row] }) }],
+							stopReason: limits.length === 1 ? "length" : finalStop,
+							timestamp: 0,
+							usage: {
+								input: 10,
+								output: 20,
+								totalTokens: 30,
+								cacheRead: 0,
+								cacheWrite: 0,
+								cost: { ...model.cost, total: 0 },
+							},
+						};
+						return reply;
+					},
+				},
+				model,
+			);
+			const [result] = await analyzeSentiment([review], complete);
+			assert.deepEqual(limits, [1024, 2048]);
+			assert.equal(result.reviewId, review.id);
+			if (finalStop === "length") {
+				assert.equal(result.status, "failed");
+				assert.match(result.reason, /length.*limit=2048/);
+				assert.ok(!("aspects" in result));
+			} else {
+				assert.equal(result.status, "ok");
+				assert.deepEqual(result.aspects, [
+					{ reviewId: review.id, aspect: "色号", sentiment: row.sentiment, evidence: review.content },
+				]);
+			}
+		}
 	});
 	it("passes the current review ID and selected model to Pi's structured request", async () => {
 		const model: Model<"openai-completions"> = {
@@ -121,6 +189,7 @@ describe("ABSA contract with injected model replies (offline)", () => {
 				async complete(selected, request, options) {
 					assert.equal(selected, model);
 					assert.equal(request.messages[0].role, "user");
+					assert.equal(options?.maxTokens, 512);
 					assert.deepEqual(options?.samplingParams?.response_format, {
 						type: "json_schema",
 						json_schema: {

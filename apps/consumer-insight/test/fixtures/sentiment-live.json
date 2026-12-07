@@ -17,7 +17,7 @@
     "aspects": [
       {
         "reviewId": "absa-manual-wear-002",
-        "aspect": "妆效",
+        "aspect": "持妆",
         "sentiment": "negative",
         "evidence": "It smears within minutes."
       }
@@ -30,7 +30,7 @@
       {
         "reviewId": "absa-manual-finish-003",
         "aspect": "妆效",
-        "sentiment": "positive",
+        "sentiment": "neutral",
         "evidence": "It has a matte finish."
       }
     ]
@@ -59,8 +59,8 @@
     "aspects": [
       {
         "reviewId": "absa-manual-rating-005",
-        "aspect": "其他",
-        "sentiment": "negative",
+        "aspect": "滋润度",
+        "sentiment": "positive",
         "evidence": "It doesn't dry my lips,"
       },
       {
@@ -106,7 +106,7 @@
     "aspects": [
       {
         "reviewId": "absa-manual-other-008",
-        "aspect": "其他",
+        "aspect": "其他：气味",
         "sentiment": "negative",
         "evidence": "The fragrance is too strong."
       }
