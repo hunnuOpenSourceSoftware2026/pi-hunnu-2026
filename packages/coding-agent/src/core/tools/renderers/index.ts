@@ -32,17 +32,17 @@ export {
 
 /** Renderers for every built-in tool, keyed by tool name. */
 export function createAllToolRenderers(): Record<ToolName, ToolRenderers> {
-  return {
-    read: readRenderers,
-    bash: createShellRenderers("$"),
-    powershell: createShellRenderers("PS>"),
-    edit: editRenderers,
-    "edit-batch": editBatchRenderers,
-    write: writeRenderers,
-    grep: grepRenderers,
-    find: findRenderers,
-    ls: lsRenderers,
-  };
+	return {
+		read: readRenderers,
+		bash: createShellRenderers("$"),
+		powershell: createShellRenderers("PS>"),
+		edit: editRenderers,
+		"edit-batch": editBatchRenderers,
+		write: writeRenderers,
+		grep: grepRenderers,
+		find: findRenderers,
+		ls: lsRenderers,
+	};
 }
 
 /**
