@@ -87,6 +87,15 @@ describe("属性统计与评论去重", () => {
 		]);
 	});
 
+	it("只有一条有效评论时，属性和痛点占比均为 100%", async () => {
+		const result = await mineInsights([review("R1", "容易掉色")], [ok("R1", ["持妆", "negative", "容易掉色"])]);
+		assert.equal(result.totalReviews, 1);
+		assert.equal(result.coverageRate, 1);
+		assert.deepEqual(result.aspectStats[0].sentiments.negative, { count: 1, rate: 1 });
+		assert.equal(result.painPoints[0].rate, 1);
+		assert.deepEqual(result.painPoints[0].evidenceIds, ["R1"]);
+	});
+
 	it("同一评论褒贬并存时仅提及一次，各类情感按评论 ID 分别去重", async () => {
 		const mixed = ok("R1", ["质地", "positive", "顺滑"], ["质地", "negative", "黏腻"]);
 		const neutral = ok("R2", ["质地", "neutral", "一般"]);
@@ -152,6 +161,19 @@ describe("证据与分析覆盖率", () => {
 		assert.doesNotMatch(result.warnings.join("\n"), /分析失败|缺少分析记录/);
 	});
 
+	it("全部分析失败时保留有效评论总数，覆盖率为 0 并逐条说明失败原因", async () => {
+		const result = await mineInsights([review("R1", "太贵"), review("R2", "掉色")], [failed("R1"), failed("R2")]);
+		assert.equal(result.totalReviews, 2);
+		assert.equal(result.analyzedReviews, 0);
+		assert.equal(result.failedReviews, 2);
+		assert.equal(result.coverageRate, 0);
+		assert.deepEqual(result.aspectStats, []);
+		assert.deepEqual(result.painPoints, []);
+		assert.match(result.warnings.join("\n"), /R1.*请求超时/);
+		assert.match(result.warnings.join("\n"), /R2.*请求超时/);
+		assert.doesNotMatch(result.warnings.join("\n"), /缺少分析记录|没有有效评论/);
+	});
+
 	it("无有效评论时覆盖率为 0，明确提示没有数据", async () => {
 		const result = await mineInsights([], []);
 		assert.equal(result.coverageRate, 0);
@@ -162,6 +184,62 @@ describe("证据与分析覆盖率", () => {
 });
 
 describe("痛点排名", () => {
+	it("全部为正面评价时保留正面统计，不生成痛点", async () => {
+		const result = await mineInsights(
+			[review("R1", "持妆很久"), review("R2", "不掉色")],
+			[ok("R1", ["持妆", "positive", "持妆很久"]), ok("R2", ["持妆", "positive", "不掉色"])],
+		);
+		assert.deepEqual(result.aspectStats[0].sentiments.positive, { count: 2, rate: 1 });
+		assert.deepEqual(result.painPoints, []);
+	});
+
+	it("全部为中性评价时保留中性统计，不计为负面", async () => {
+		const result = await mineInsights(
+			[review("R1", "价格一般"), review("R2", "价格适中")],
+			[ok("R1", ["价格", "neutral", "价格一般"]), ok("R2", ["价格", "neutral", "价格适中"])],
+		);
+		assert.deepEqual(result.aspectStats[0].sentiments.neutral, { count: 2, rate: 1 });
+		assert.deepEqual(result.aspectStats[0].sentiments.negative, { count: 0, rate: 0 });
+		assert.deepEqual(result.painPoints, []);
+	});
+
+	it("多条评论只支持一个痛点时，仅展示这一项并说明证据不足", async () => {
+		const result = await mineInsights(
+			[review("R1", "包装漏液"), review("R2", "瓶盖破损"), review("R3", "颜色好看")],
+			[
+				ok("R1", ["包装", "negative", "漏液"]),
+				ok("R2", ["包装", "negative", "瓶盖破损"]),
+				ok("R3", ["色号", "positive", "颜色好看"]),
+			],
+		);
+		assert.equal(result.painPoints.length, 1);
+		const [point] = result.painPoints;
+		assert.equal(point.topic, "包装未达预期");
+		assert.equal(point.rank, 1);
+		assert.equal(point.count, 2);
+		assert.equal(point.rate, 2 / 3);
+		assert.match(result.warnings.join("\n"), /仅支持 1 个痛点/);
+	});
+
+	it("负面评论数与负面情感占比排序相反时，按负面评论数排名", async () => {
+		const reviews = [review("R1", "掉色，太干"), review("R2", "沾杯"), review("R3", "持妆很好")];
+		const result = await mineInsights(reviews, [
+			ok("R1", ["持妆", "negative", "掉色"], ["滋润度", "negative", "太干"]),
+			ok("R2", ["持妆", "negative", "沾杯"]),
+			ok("R3", ["持妆", "positive", "持妆很好"]),
+		]);
+		const negative = new Map(result.aspectStats.map((item) => [item.aspect, item.sentiments.negative]));
+		assert.deepEqual(negative.get("持妆"), { count: 2, rate: 2 / 3 });
+		assert.deepEqual(negative.get("滋润度"), { count: 1, rate: 1 });
+		assert.deepEqual(
+			result.painPoints.map(({ rank, topic, count, rate }) => [rank, topic, count, rate]),
+			[
+				[1, "持妆未达预期", 2, 2 / 3],
+				[2, "滋润度未达预期", 1, 1 / 3],
+			],
+		);
+	});
+
 	it("按负面评论数取前三，遇到并列按 1、1、3 排名，输入顺序不影响结果", async () => {
 		const reviews = [
 			review("R1", "掉色、太干、贵、漏液"),
@@ -221,6 +299,25 @@ describe("需求归纳（模拟模型）", () => {
 		});
 		assert.deepEqual(calls, [{ topic: "包装未达预期", quotes: ["漏液"] }]);
 		assert.deepEqual(result.painPoints, [{ ...baseline.painPoints[0], need: "方便携带", suggestion: "检测密封性" }]);
+	});
+
+	it("首个痛点归纳失败时仅该项使用默认建议，后续痛点仍正常归纳", async () => {
+		const inputs = [review("R1", "漏液，太贵"), review("R2", "瓶盖松动")];
+		const records = [
+			ok("R1", ["包装", "negative", "漏液"], ["价格", "negative", "太贵"]),
+			ok("R2", ["包装", "negative", "瓶盖松动"]),
+		];
+		const baseline = await mineInsights(inputs, records);
+		const result = await mineInsights(inputs, records, async (topic) => {
+			if (topic === "包装未达预期") throw new Error("模拟超时");
+			return { need: "降低试用成本", suggestion: "推出小规格试用装" };
+		});
+		assert.deepEqual(result.painPoints, [
+			baseline.painPoints[0],
+			{ ...baseline.painPoints[1], need: "降低试用成本", suggestion: "推出小规格试用装" },
+		]);
+		assert.equal(result.warnings.filter((warning) => warning.includes("归纳失败")).length, 1);
+		assert.match(result.warnings.join("\n"), /包装未达预期.*归纳失败/);
 	});
 
 	it("模型抛错或返回空白时保留默认建议并说明原因", async () => {
