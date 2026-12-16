@@ -82,9 +82,9 @@ test("无有效属性时不补造痛点或无效引文", () => {
 	assert.match(md, /排除 1 条/);
 	assert.doesNotMatch(md, /无效片段|第 1 名/);
 });
-test("拒绝伪造的评分和分析比例", () => {
+test("拒绝伪造的评分和越界的分析数量", () => {
 	const { data, result } = sample();
-	assert.throws(() => generateReport(data, { ...result, coverageRate: 1 }), /比例/);
+	assert.throws(() => generateReport(data, { ...result, analyzedReviews: 4 }), /计数/);
 	data.stats.ratingDistribution[5] = 2;
 	assert.throws(() => generateReport(data, result), /基础统计/);
 });
@@ -126,4 +126,32 @@ test("重放联调样本，逐字比对示例报告及并列排名", async () =>
 	const data = parseReviews(JSON.stringify(fixture.rows), "json");
 	const expected = await readFile(new URL("../docs/report-example.md", import.meta.url), "utf8");
 	assert.equal(generateReport(data, fixture.result, fixture.name), expected.replaceAll("\r\n", "\n"));
+});
+
+test("上游比例舍入或缺失时按计数重算", () => {
+	const { data, result } = sample();
+	const expected = generateReport(data, result);
+	result.coverageRate = 0.3333;
+	result.painPoints[0]!.rate = 0.33;
+	delete result.aspectStats[0]!.sentiments.positive.rate;
+	assert.equal(generateReport(data, result), expected);
+});
+test("全失败或完全未分析时拒绝输出", () => {
+	const { data, result } = sample();
+	for (const failedReviews of [0, 3])
+		assert.throws(
+			() => generateReport(data, { ...result, analyzedReviews: 0, failedReviews, aspectStats: [], painPoints: [] }),
+			/没有成功分析/,
+		);
+});
+test("引文排除标点和单字符，保留中文短词与至少三个字母数字", () => {
+	const { data, result } = sample();
+	data.reviews[0]!.content = "。！？漏液掉色 Dry AB 123";
+	const render = (quote: string) =>
+		generateReport(data, {
+			...result,
+			painPoints: [{ ...result.painPoints[0]!, evidence: [{ reviewId: "r0", quote }] }],
+		});
+	for (const q of ["。", "！？", "漏", "AB", "12", "？漏"]) assert.throws(() => render(q), /引文/);
+	for (const q of ["漏液", "掉色", "Dry", "123"]) assert.ok(render(q).includes(q));
 });

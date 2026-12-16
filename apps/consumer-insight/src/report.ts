@@ -7,13 +7,13 @@ import { computeStats, type ImportResult, type ImportWarningCode } from "./data.
 // #5 合入前采用结构类型，避免运行时依赖其他分支。
 interface Share {
 	count: number;
-	rate: number;
+	rate?: number;
 }
 export interface ReportInsights {
 	totalReviews: number;
 	analyzedReviews: number;
 	failedReviews: number;
-	coverageRate: number;
+	coverageRate?: number;
 	aspectStats: readonly {
 		aspect: string;
 		mentionCount: number;
@@ -50,22 +50,21 @@ function text(value: string): string {
 function percent(rate: number): string {
 	return `${(rate * 100).toFixed(2)}%`;
 }
-function checkShare({ count, rate }: Share, total: number): void {
-	if (
-		!Number.isSafeInteger(count) ||
-		count < 0 ||
-		count > total ||
-		!Number.isFinite(rate) ||
-		Math.abs(rate - count / total) > 1e-10
-	)
-		throw new Error("计数与比例不一致");
+function checkCount(count: number, total: number): void {
+	if (!Number.isSafeInteger(count) || count < 0 || count > total) throw new Error("计数超出有效范围");
+}
+
+// 忽略标点、空白和符号。中文等非拉丁文字允许两字短词。
+function meaningful(quote: string): boolean {
+	const chars = quote.match(/[\p{L}\p{N}]/gu) ?? [];
+	return chars.length >= 3 || (chars.length === 2 && chars.some((c) => !/[\p{Script=Latin}\p{N}]/u.test(c)));
 }
 
 function validate(data: Extract<ImportResult, { ok: true }>, result: ReportInsights): void {
 	const { reviews, stats } = data;
 	const actual = computeStats(reviews);
 	const originals = new Map(reviews.map((r) => [r.id, r.content]));
-	const { totalReviews, analyzedReviews, failedReviews, coverageRate, painPoints, aspectStats } = result;
+	const { totalReviews, analyzedReviews, failedReviews, painPoints, aspectStats } = result;
 	if (
 		!totalReviews ||
 		totalReviews !== originals.size ||
@@ -76,7 +75,8 @@ function validate(data: Extract<ImportResult, { ok: true }>, result: ReportInsig
 		stars.some((s) => stats.ratingDistribution[s] !== actual.ratingDistribution[s])
 	)
 		throw new Error("评论集为空、ID 重复或基础统计不一致");
-	checkShare({ count: analyzedReviews, rate: coverageRate }, totalReviews);
+	checkCount(analyzedReviews, totalReviews);
+	if (!analyzedReviews) throw new Error("没有成功分析的评论，无法生成报告");
 	if (!Number.isSafeInteger(failedReviews) || failedReviews < 0 || analyzedReviews + failedReviews > totalReviews)
 		throw new Error("分析数量不一致");
 	const names = new Set<string>();
@@ -92,20 +92,20 @@ function validate(data: Extract<ImportResult, { ok: true }>, result: ReportInsig
 			throw new Error("属性名称或提及数无效");
 		names.add(aspect);
 		const shares = [sentiments.positive, sentiments.neutral, sentiments.negative];
-		for (const share of shares) checkShare(share, mentionCount);
+		for (const share of shares) checkCount(share.count, mentionCount);
 		if (shares.reduce((n, s) => n + s.count, 0) < mentionCount) throw new Error("情感数量不足");
 		if (sentiments.negative.count) negatives.push(sentiments.negative.count);
 	}
 	negatives.sort((a, b) => b - a);
 	if (painPoints.length !== Math.min(3, negatives.length)) throw new Error("痛点数量与负面属性不一致");
 	for (const [index, p] of painPoints.entries()) {
-		checkShare(p, totalReviews);
+		checkCount(p.count, totalReviews);
 		if (!p.topic.trim() || p.count !== negatives[index] || p.rank !== negatives.indexOf(p.count) + 1)
 			throw new Error("痛点排名或数量不一致");
 		const ids = new Set(p.evidenceIds);
 		const cited = new Set<string>();
 		for (const { reviewId, quote } of p.evidence) {
-			if (!ids.has(reviewId) || !quote.trim() || !originals.get(reviewId)?.includes(quote))
+			if (!ids.has(reviewId) || !meaningful(quote) || !originals.get(reviewId)?.includes(quote))
 				throw new Error("引文与评论原文不符");
 			cited.add(reviewId);
 		}
@@ -119,7 +119,7 @@ export function generateReport(data: ImportResult, result: ReportInsights, datas
 	if (!data.ok) throw new Error(`导入失败：${data.error.message}`);
 	validate(data, result);
 	const { stats, warnings } = data;
-	const { analyzedReviews, failedReviews, coverageRate, aspectStats, painPoints } = result;
+	const { analyzedReviews, failedReviews, aspectStats, painPoints } = result;
 	const rated = stars.reduce((sum, s) => sum + stats.ratingDistribution[s], 0);
 	const counts = new Map<ImportWarningCode, number>();
 	for (const w of warnings) counts.set(w.code, (counts.get(w.code) ?? 0) + 1);
@@ -128,7 +128,7 @@ export function generateReport(data: ImportResult, result: ReportInsights, datas
 		"",
 		`**数据集**　${text(dataset)}`,
 		"",
-		`共 ${stats.productCount} 个商品、${stats.total} 条有效评论。成功分析 ${analyzedReviews} 条，覆盖率 ${percent(coverageRate)}。`,
+		`共 ${stats.productCount} 个商品、${stats.total} 条有效评论。成功分析 ${analyzedReviews} 条，覆盖率 ${percent(analyzedReviews / stats.total)}。`,
 		"",
 		"## 1. 数据清洗与评分",
 		"",
@@ -153,7 +153,9 @@ export function generateReport(data: ImportResult, result: ReportInsights, datas
 	else {
 		lines.push("| 属性 | 提及评论 | 正面 | 中性 | 负面 |", "| --- | ---: | ---: | ---: | ---: |");
 		for (const { aspect, mentionCount, sentiments: s } of aspectStats) {
-			const cells = [s.positive, s.neutral, s.negative].map((v) => `${v.count}（${percent(v.rate)}）`);
+			const cells = [s.positive, s.neutral, s.negative].map(
+				(v) => `${v.count}（${percent(v.count / mentionCount)}）`,
+			);
 			lines.push(`| ${text(aspect)} | ${mentionCount} | ${cells.join(" | ")} |`);
 		}
 	}
@@ -169,7 +171,7 @@ export function generateReport(data: ImportResult, result: ReportInsights, datas
 		lines.push(
 			`### 第 ${p.rank} 名 · ${text(p.topic)}`,
 			"",
-			`涉及 ${p.count} 条评论（${percent(p.rate)}）。`,
+			`涉及 ${p.count} 条评论（${percent(p.count / stats.total)}）。`,
 			"",
 			`- **消费者需求**　${text(p.need.trim() || "待归纳")}`,
 			`- **改进建议**　${text(p.suggestion.trim() || "待复核")}`,

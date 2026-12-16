@@ -30,7 +30,7 @@ test("TC01 CSV to Markdown: 104 reviews, 18 products, no invented pain points", 
 		fixture("synthetic_reviews.csv"),
 		out,
 		mockModel,
-		"synthetic",
+		"小组合成评论 · 104 条样本（规则模拟模型响应）",
 	);
 	assert.deepEqual(stats, {
 		total: 104,
@@ -39,7 +39,25 @@ test("TC01 CSV to Markdown: 104 reviews, 18 products, no invented pain points", 
 		ratingDistribution: { 1: 2, 2: 4, 3: 22, 4: 41, 5: 35 },
 	});
 	assert.equal(result.analyzedReviews, 104);
-	assert.equal(result.aspectStats[0].mentionCount, 16);
+	assert.deepEqual(
+		Object.fromEntries(
+			result.aspectStats.map(({ aspect, mentionCount, sentiments: s }) => [
+				aspect,
+				[mentionCount, s.positive.count, s.neutral.count, s.negative.count],
+			]),
+		),
+		{
+			包装: [16, 16, 0, 0],
+			持妆: [16, 16, 0, 0],
+			"其他：气味": [16, 0, 16, 0],
+			色号: [16, 16, 0, 0],
+			质地: [16, 16, 0, 0],
+			妆效: [16, 16, 0, 0],
+			使用体验: [8, 8, 0, 0],
+		},
+	);
+	assert.equal(result.validationErrors.length, 0);
+	assert.equal(read(out), read("docs/report-104.md"));
 	assert.equal(result.painPoints.length, 0);
 	assert.match(read(out), /无法列出痛点/);
 });
@@ -86,149 +104,166 @@ for (const input of [
 	});
 }
 test("TC02 invalid model output cannot become evidence", async () => {
-	const { result } = await runReport(
-		file("reviews.json"),
-		file("failed.md"),
-		async (_, reviewId) =>
+	await assert.rejects(
+		runReport(file("reviews.json"), file("failed.md"), async (_, reviewId) =>
 			JSON.stringify({
 				reviewId,
 				aspects: [{ aspect: "包装", sentiment: "negative", evidenceId: 999 }],
 			}),
+		),
+		/没有成功分析/,
 	);
-	assert.equal(result.failedReviews, 6);
-	assert.deepEqual(result.painPoints, []);
+	assert.equal(existsSync(file("failed.md")), false);
 });
 
-test(
-	"TC03 Pi CLI: register, generate report, read README and reply offline",
-	{ timeout: 60000 },
-	async (t) => {
-		const requests = [];
-		const server = createServer(async (req, res) => {
-			let body = "";
-			for await (const chunk of req) body += chunk;
-			requests.push(JSON.parse(body));
-			const n = requests.length;
-			const delta =
-				n <= 2
-					? {
-							role: "assistant",
-							tool_calls: [
-								{
-									index: 0,
-									id: `call_${n}`,
-									type: "function",
-									function: {
-										name: n === 1 ? "generate_report" : "read",
-										arguments:
-											n === 1
-												? "{}"
-												: JSON.stringify({ path: "README.md", limit: 3 }),
+for (const target of [
+	"README.md",
+	"apps/consumer-insight/test/fixtures/read-check.md",
+]) {
+	test(
+		`TC03 Pi CLI: generate report, read ${target} and reply offline`,
+		{ timeout: 60000 },
+		async (t) => {
+			const requests = [];
+			const server = createServer(async (req, res) => {
+				let body = "";
+				for await (const chunk of req) body += chunk;
+				requests.push(JSON.parse(body));
+				const n = requests.length;
+				const delta =
+					n <= 2
+						? {
+								role: "assistant",
+								tool_calls: [
+									{
+										index: 0,
+										id: `call_${n}`,
+										type: "function",
+										function: {
+											name: n === 1 ? "generate_report" : "read",
+											arguments:
+												n === 1
+													? "{}"
+													: JSON.stringify({ path: target, limit: 3 }),
+										},
 									},
-								},
-							],
-						}
-					: { role: "assistant", content: "PI_CHAT_OK" };
-			res.writeHead(200, { "Content-Type": "text/event-stream" });
-			for (const [d, reason] of [
-				[delta, null],
-				[{}, n <= 2 ? "tool_calls" : "stop"],
-			]) {
-				res.write(
-					`data: ${JSON.stringify({ id: "test", object: "chat.completion.chunk", created: 1, model: "local", choices: [{ index: 0, delta: d, finish_reason: reason }] })}\n\n`,
-				);
-			}
-			res.end("data: [DONE]\n\n");
-		});
-		server.listen(0, "127.0.0.1");
-		await once(server, "listening");
-		t.after(() => {
-			server.close();
-			server.closeAllConnections();
-		});
-		writeFileSync(
-			file("models.json"),
-			JSON.stringify({
-				providers: {
-					offline: {
-						baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
-						api: "openai-completions",
-						apiKey: "fixture",
-						models: [{ id: "local" }],
-					},
-				},
-			}),
-		);
-		const env = {
-			PI_CODING_AGENT_DIR: dir,
-			PI_SKIP_VERSION_CHECK: "1",
-			TEST_INPUT: fixture("synthetic_reviews.csv"),
-			TEST_OUTPUT: file("pi.md"),
-			NO_PROXY: "127.0.0.1",
-		};
-		for (const key of [
-			"PATH",
-			"SystemRoot",
-			"TEMP",
-			"TMP",
-			"HOME",
-			"USERPROFILE",
-			"COMSPEC",
-			"PATHEXT",
-		])
-			if (process.env[key]) env[key] = process.env[key];
-		const child = spawn(
-			process.execPath,
-			[
-				"--import",
-				"./packages/coding-agent/src/experimental/source-resolver.ts",
-				"packages/coding-agent/src/cli.ts",
-				"-na",
-				"-ne",
-				"-nc",
-				"-ns",
-				"-np",
-				"--no-session",
-				"--tools",
-				"read,generate_report",
-				"-e",
-				join(import.meta.dirname, "extension.mjs"),
-				"--provider",
-				"offline",
-				"--model",
-				"local",
-				"-p",
-				"Generate a report, read README.md and say hello.",
-			],
-			{
-				cwd: resolve("../.."),
-				env,
-				timeout: 45000,
-				stdio: ["ignore", "pipe", "pipe"],
-			},
-		);
-		let output = "";
-		for (const stream of [child.stdout, child.stderr])
-			stream.on("data", (chunk) => {
-				output += chunk;
+								],
+							}
+						: { role: "assistant", content: "PI_CHAT_OK" };
+				res.writeHead(200, { "Content-Type": "text/event-stream" });
+				for (const [d, reason] of [
+					[delta, null],
+					[{}, n <= 2 ? "tool_calls" : "stop"],
+				]) {
+					res.write(
+						`data: ${JSON.stringify({ id: "test", object: "chat.completion.chunk", created: 1, model: "local", choices: [{ index: 0, delta: d, finish_reason: reason }] })}\n\n`,
+					);
+				}
+				res.end("data: [DONE]\n\n");
 			});
-		const [code] = await once(child, "close");
-		assert.equal(code, 0, output);
-		assert.match(output, /PI_CHAT_OK/);
-		assert.equal(requests.length, 3);
-		const tools = requests[0].tools.map((tool) => tool.function.name);
-		for (const name of ["read", "generate_report"])
-			assert.ok(tools.includes(name), tools.join(",") + output);
-		const responses = requests[2].messages.filter((m) => m.role === "tool");
-		assert.match(JSON.stringify(responses[0]), /Report rows: 104/);
-		assert.ok(
-			JSON.stringify(responses[1]).includes("https://pi.dev/logo-auto.svg"),
-			JSON.stringify(responses[1]),
-		);
-		assert.match(read(file("pi.md")), /104 条有效评论/);
-	},
-);
-
+			server.listen(0, "127.0.0.1");
+			await once(server, "listening");
+			t.after(() => {
+				server.close();
+				server.closeAllConnections();
+			});
+			writeFileSync(
+				file("models.json"),
+				JSON.stringify({
+					providers: {
+						offline: {
+							baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+							api: "openai-completions",
+							apiKey: "fixture",
+							models: [{ id: "local" }],
+						},
+					},
+				}),
+			);
+			const env = {
+				PI_CODING_AGENT_DIR: dir,
+				PI_SKIP_VERSION_CHECK: "1",
+				TEST_INPUT: fixture("synthetic_reviews.csv"),
+				TEST_OUTPUT: file("pi.md"),
+				NO_PROXY: "127.0.0.1",
+			};
+			for (const key of [
+				"PATH",
+				"SystemRoot",
+				"TEMP",
+				"TMP",
+				"HOME",
+				"USERPROFILE",
+				"COMSPEC",
+				"PATHEXT",
+			])
+				if (process.env[key]) env[key] = process.env[key];
+			const child = spawn(
+				process.execPath,
+				[
+					"--import",
+					"./packages/coding-agent/src/experimental/source-resolver.ts",
+					"packages/coding-agent/src/cli.ts",
+					"-na",
+					"-ne",
+					"-nc",
+					"-ns",
+					"-np",
+					"--no-session",
+					"--tools",
+					"read,generate_report",
+					"-e",
+					join(import.meta.dirname, "extension.mjs"),
+					"--provider",
+					"offline",
+					"--model",
+					"local",
+					"-p",
+					`Generate a report, read ${target} and say hello.`,
+				],
+				{
+					cwd: resolve("../.."),
+					env,
+					timeout: 45000,
+					stdio: ["ignore", "pipe", "pipe"],
+				},
+			);
+			let output = "";
+			for (const stream of [child.stdout, child.stderr])
+				stream.on("data", (chunk) => {
+					output += chunk;
+				});
+			const [code] = await once(child, "close");
+			assert.equal(code, 0, output);
+			assert.match(output, /PI_CHAT_OK/);
+			assert.equal(requests.length, 3);
+			const tools = requests[0].tools.map((tool) => tool.function.name);
+			for (const name of ["read", "generate_report"])
+				assert.ok(tools.includes(name), tools.join(",") + output);
+			const responses = requests[2].messages.filter((m) => m.role === "tool");
+			assert.match(JSON.stringify(responses[0]), /Report rows: 104/);
+			const expected = read(resolve("../..", target))
+				.trimEnd()
+				.split("\n")
+				.slice(0, 3)
+				.join("\n")
+				.trimEnd()
+				.split("\n");
+			const content = responses[1].content;
+			const actual =
+				typeof content === "string"
+					? content
+					: content.map((part) => part.text).join("");
+			const lines = actual
+				.replaceAll("\r\n", "\n")
+				.replace(/\n\n\[\d+ more lines in file\.[\s\S]*$/u, "")
+				.trimEnd()
+				.split("\n");
+			assert.deepEqual(lines, expected);
+			assert.match(read(file("pi.md")), /104 条有效评论/);
+		},
+	);
+}
 // The original dataset stays local. Never print quotes or upload generated files.
 const demo = resolve("../../datasets/demo/beauty_demo.csv");
 test(
