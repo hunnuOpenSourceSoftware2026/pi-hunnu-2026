@@ -24,8 +24,8 @@ jobs:
           node-version: 24.18.0
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Generate Pi provider catalog
-        run: npm --prefix packages/ai run generate-models
+      - name: Load verified model catalog
+        run: bash scripts/ci-model-catalog.sh
       - name: Check application
         working-directory: apps/consumer-insight
         run: npm run check
