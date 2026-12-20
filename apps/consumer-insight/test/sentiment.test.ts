@@ -15,7 +15,10 @@ const valid = JSON.stringify({ reviewId: review.id, aspects: expected });
 describe("ABSA contract with injected model replies (offline)", () => {
 	for (const { review, expected: annotated } of [...fixtures, ...regression]) {
 		it(review.id, async () => {
-			const expected = annotated.map((row) => ({ ...row, aspect: row.aspect === "其他" ? "其他：气味" : row.aspect }));
+			const expected = annotated.map((row) => ({
+				...row,
+				aspect: row.aspect === "其他" ? "其他：气味" : row.aspect,
+			}));
 			const results = await analyzeSentiment([review], async (request) => {
 				assert.equal(request.messages.length, 1);
 				const message = request.messages[0];

@@ -129,7 +129,8 @@ function validateOutput(review: Review, excerpts: string[], value: unknown): Asp
 async function analyzeReview(review: Review, complete: SentimentModel): Promise<ReviewAnalysis> {
 	const reviewId = review.id;
 	const excerpts = evidenceExcerpts(review.content);
-	if (!excerpts.length) return { reviewId, status: "failed", code: "empty-content", reason: "Review content is blank" };
+	if (!excerpts.length)
+		return { reviewId, status: "failed", code: "empty-content", reason: "Review content is blank" };
 	let response: string;
 	try {
 		response = await complete(

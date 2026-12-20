@@ -90,7 +90,9 @@ it("analyzes reviews through the selected live Pi provider", { skip: process.env
 			// The legacy fragrance fixture annotated only the umbrella category.
 			const coarse = sample.expected.some((row) => row.aspect === "其他");
 			const labels = (rows: { aspect: string; sentiment: string }[]) =>
-				rows.map((row) => `${coarse && row.aspect.startsWith("其他：") ? "其他" : row.aspect}/${row.sentiment}`).sort();
+				rows
+					.map((row) => `${coarse && row.aspect.startsWith("其他：") ? "其他" : row.aspect}/${row.sentiment}`)
+					.sort();
 			return (
 				result.status !== "ok" || JSON.stringify(labels(result.aspects)) !== JSON.stringify(labels(sample.expected))
 			);
