@@ -7,5 +7,11 @@
 		"lib": ["ES2024"],
 		"customConditions": ["source"]
 	},
-	"include": ["*.ts", "src/**/*.ts", "test/**/*.ts"]
+	"include": [
+		"*.ts",
+		"src/**/*.ts",
+		"test/**/*.ts",
+		"../../.pi/extensions/consumer-insight/index.ts",
+		"../../packages/coding-agent/src/utils/highlight-js.d.ts"
+	]
 }
