@@ -14,16 +14,9 @@
  */
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
+import type { Review } from "./types.ts";
 
-export interface Review {
-	id: string;
-	productId: string;
-	productName: string;
-	content: string;
-	rating?: number;
-	timestamp?: string;
-	verifiedPurchase?: boolean;
-}
+export type { Review } from "./types.ts";
 
 export interface ReviewStats {
 	total: number;

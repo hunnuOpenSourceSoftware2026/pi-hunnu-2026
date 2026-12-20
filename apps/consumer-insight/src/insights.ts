@@ -2,37 +2,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { AspectSentiment, Review, ReviewAnalysis } from "./types.ts";
 
-// 在 #2 提供公共类型前，输入字段与 #3 的 data.ts 和 #4 的 sentiment.ts 保持一致。
-
-/** #3 清洗后的有效评论。content 保留原文，供引用校验。 */
-export interface Review {
-	id: string;
-	productId: string;
-	productName: string;
-	content: string;
-	rating?: number;
-	timestamp?: string;
-	verifiedPurchase?: boolean;
-}
-
-/** #4 对一项产品属性的情感判断。证据必须是对应评论中的非空连续原文。 */
-export interface AspectSentiment {
-	reviewId: string;
-	aspect: string;
-	sentiment: "positive" | "neutral" | "negative";
-	evidence: string;
-}
-
-/** 每条评论的分析结果。成功但未提取到属性时，aspects 为空数组。 */
-export type ReviewAnalysis =
-	| { reviewId: string; status: "ok"; aspects: AspectSentiment[] }
-	| {
-			reviewId: string;
-			status: "failed";
-			code: "empty-content" | "model-error" | "invalid-json" | "invalid-output";
-			reason: string;
-	  };
+export type { AspectSentiment, Review, ReviewAnalysis } from "./types.ts";
 
 /** 单个属性的统计。各类情感分别按评论 ID 去重；同一评论褒贬并存时，各情感占比之和可超过 1。 */
 export interface AspectStats {

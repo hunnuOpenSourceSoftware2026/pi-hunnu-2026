@@ -10,33 +10,9 @@ import {
 	sentimentOutputSchema,
 	sentimentPrompt,
 } from "./prompts.ts";
+import type { AspectSentiment, Review, ReviewAnalysis } from "./types.ts";
 
-// Compatible with the team contract until Issue #2 provides the shared module.
-export interface Review {
-	id: string;
-	productId: string;
-	productName: string;
-	content: string;
-	rating?: number;
-	timestamp?: string;
-	verifiedPurchase?: boolean;
-}
-
-export interface AspectSentiment {
-	reviewId: string;
-	aspect: string;
-	sentiment: "positive" | "neutral" | "negative";
-	evidence: string;
-}
-
-export type ReviewAnalysis =
-	| { reviewId: string; status: "ok"; aspects: AspectSentiment[] }
-	| {
-			reviewId: string;
-			status: "failed";
-			code: "empty-content" | "model-error" | "invalid-json" | "invalid-output";
-			reason: string;
-	  };
+export type { AspectSentiment, Review, ReviewAnalysis } from "./types.ts";
 
 export type SentimentModel = (request: Context, reviewId: string, excerpts: readonly string[]) => Promise<string>;
 
